@@ -983,6 +983,13 @@
       .di-coins { display: none; }
     }
 
+    /* 防止誤按重新整理：提示訊息 + 關閉手機下拉重新整理 */
+    html, body { overscroll-behavior-y: contain; }
+    .refresh-guard-toast { position: fixed; left: 50%; bottom: 24px; z-index: 10000; max-width: calc(100vw - 32px);
+      transform: translate(-50%, 20px); opacity: 0; pointer-events: none; transition: opacity 0.25s ease, transform 0.25s ease;
+      background: rgba(15,23,42,0.95); color: #FDE68A; border: 1px solid rgba(251,191,36,0.6); border-radius: 12px;
+      padding: 10px 16px; font-size: 14px; font-weight: 700; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+    .refresh-guard-toast.show { opacity: 1; transform: translate(-50%, 0); }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
@@ -1089,7 +1096,7 @@
       </div>
 
       <button id="diEnterBtn" type="button" class="di-enter">進入抽獎 🎉</button>
-      <div class="di-hint">點一下按鈕進入抽獎</div>
+      <div class="di-hint">點一下按鈕開始抽獎</div>
     </div>
   </div>
 
@@ -3974,6 +3981,44 @@
       }
     };
 
+    /* ============================================================
+       防止誤按重新整理：攔截 F5 / Ctrl+R / ⌘R，並在離開或重新整理前確認
+    ============================================================ */
+    function setupRefreshGuard() {
+      let toastTimer = null;
+      const showToast = (msg) => {
+        let t = document.getElementById('refreshGuardToast');
+        if (!t) {
+          t = document.createElement('div');
+          t.id = 'refreshGuardToast';
+          t.className = 'refresh-guard-toast';
+          document.body.appendChild(t);
+        }
+        t.textContent = msg;
+        t.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+      };
+
+      window.addEventListener('keydown', (e) => {
+        const k = (e.key || '').toLowerCase();
+        const isF5 = e.key === 'F5' || e.keyCode === 116;
+        const isCtrlR = (e.ctrlKey || e.metaKey) && k === 'r';
+        if (isF5 || isCtrlR) {
+          e.preventDefault();
+          e.stopPropagation();
+          showToast('已防止重新整理。若真的要重新整理，請點瀏覽器的重新整理按鈕並確認。');
+        }
+      }, true);
+
+      // 按瀏覽器的重新整理鈕、關閉分頁時，先跳出確認視窗
+      window.addEventListener('beforeunload', (e) => {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      });
+    }
+
     /* 背景金粉：依裝置效能決定粒子數，純 CSS 合成動畫 */
     function spawnAmbientDust() {
       const host = document.getElementById('ambientDust');
@@ -4007,6 +4052,7 @@
       }
       waitForLibraries();
       spawnAmbientDust();
+      setupRefreshGuard();
       spawnPreDrawBackground();
       DanceIntro.init();
       startIdleAttractMode();
