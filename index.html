@@ -837,7 +837,7 @@
     ============================================================ */
     body.intro-open { overflow: hidden; }
     body.intro-open > *:not(#danceIntro):not(script) { visibility: hidden; }
-    .dance-intro { position: fixed; inset: 0; z-index: 200; overflow-x: hidden; overflow-y: auto; display: flex; align-items: flex-start; justify-content: center;
+    .dance-intro { position: fixed; inset: 0; z-index: 200; overflow-x: hidden; overflow-y: hidden; display: flex; align-items: flex-start; justify-content: center;
       transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
     .dance-intro.leave { opacity: 0; transform: scale(1.06); pointer-events: none; }
     .dance-intro.gone { display: none; }
@@ -4261,6 +4261,17 @@
           this.openCurtain();
         }
 
+        // 是否允許捲動只看「內容本身的大小」，透抽跳舞、轉圈的動作不算，
+        // 避免捲軸一下出現一下消失，造成整個畫面左右晃動
+        const contentEl = el.querySelector('.di-content');
+        const fitScroll = () => {
+          if (!contentEl || this.left) return;
+          el.style.overflowY = contentEl.offsetHeight > el.clientHeight + 1 ? 'auto' : 'hidden';
+        };
+        fitScroll();
+        this._fitScroll = fitScroll;
+        window.addEventListener('resize', fitScroll);
+
         const enter = () => this.leave();
         document.getElementById('diEnterBtn').addEventListener('click', enter);
         this._key = (e) => {
@@ -4321,6 +4332,7 @@
         }   // 移除動畫節點，不再佔用效能
         document.body.classList.remove('intro-open');
         if (this._key) window.removeEventListener('keydown', this._key);
+        if (this._fitScroll) window.removeEventListener('resize', this._fitScroll);
       }
     };
 
