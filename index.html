@@ -1202,6 +1202,14 @@
       .di-curtain.open .dc-left, .di-curtain.open .dc-right { transform: none; opacity: 0; transition: opacity 0.6s ease; }
     }
 
+    /* 捲簾提示：只有瀏覽器擋下聲音、需要點一下時才出現 */
+    .dc-tap { margin-top: 0.6vh; padding: 6px 18px; border-radius: 9999px; font-weight: 900; font-size: clamp(13px, 2.4vh, 17px); letter-spacing: 0.2em;
+      color: #7F1D1D; background: linear-gradient(180deg, #FFF7D6, #FCD34D); border: 2px solid #FFFBEB; box-shadow: 0 0 18px rgba(251,191,36,0.6);
+      animation: dc-tap 1.2s ease-in-out infinite; }
+    .dc-tap[hidden] { display: none; }
+    @keyframes dc-tap { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.65; transform: scale(0.96); } }
+    /* 鼓聲進行中：問號抖動加快 */
+    .di-curtain.rolling .dc-q { animation-duration: 0.18s; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
@@ -1243,6 +1251,7 @@
       <div class="dc-center">
         <div class="dc-q">？</div>
         <div class="dc-text">神秘大獎・即將登場</div>
+        <div id="dcTapHint" class="dc-tap" hidden>點一下 拉開序幕</div>
       </div>
       <div class="dc-valance"></div>
     </div>
@@ -2356,6 +2365,90 @@
           try { a.volume = Math.max(0, 1 - n / steps); } catch (e) {}
           if (n >= steps) { clearInterval(this._drumFade); finish(); }
         }, fadeMs / steps);
+      },
+
+      _curtainNoise(ctx) {
+        if (!this._cNoise) {
+          const len = Math.floor(ctx.sampleRate * 2.5);
+          this._cNoise = ctx.createBuffer(1, len, ctx.sampleRate);
+          const d = this._cNoise.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        }
+        return this._cNoise;
+      },
+
+      /* 揭幕前的舞台鼓聲：由慢到快、由小到大，全部預先排程在音訊時鐘上 */
+      playDrumRoll(durationSec = 2.4) {
+        if (isSoundMuted) return;
+        try {
+          const ctx = this.getCtx();
+          const t0 = ctx.currentTime + 0.03;
+          const bus = ctx.createGain();
+          bus.gain.value = 0.9;
+          bus.connect(ctx.destination);
+          this._rollBus = bus;
+          const noise = this._curtainNoise(ctx);
+          let t = 0;
+          while (t < durationSec) {
+            const p = t / durationSec;                       // 0 → 1
+            const when = t0 + t;
+            const vol = 0.18 + p * p * 0.75;
+            // 小鼓（帶通雜音）
+            const n = ctx.createBufferSource(); n.buffer = noise;
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800 + p * 900; bp.Q.value = 0.8;
+            const g = ctx.createGain();
+            g.gain.setValueAtTime(vol, when);
+            g.gain.exponentialRampToValueAtTime(0.001, when + 0.07);
+            n.connect(bp); bp.connect(g); g.connect(bus);
+            n.start(when, Math.random() * 2, 0.09);
+            // 低音鼓皮
+            const o = ctx.createOscillator(); const og = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(150 + p * 40, when);
+            o.frequency.exponentialRampToValueAtTime(70, when + 0.08);
+            og.gain.setValueAtTime(vol * 0.55, when);
+            og.gain.exponentialRampToValueAtTime(0.001, when + 0.1);
+            o.connect(og); og.connect(bus);
+            o.start(when); o.stop(when + 0.12);
+            t += Math.max(0.045, 0.17 - p * 0.13);           // 越來越密
+          }
+        } catch (e) {}
+      },
+
+      /* 布幕拉開瞬間：銅鈸 + 低沉鑼聲 */
+      playCurtainHit() {
+        if (isSoundMuted) return;
+        try {
+          const ctx = this.getCtx();
+          const t = ctx.currentTime + 0.02;
+          if (this._rollBus) {   // 收掉鼓聲
+            const b = this._rollBus; this._rollBus = null;
+            b.gain.cancelScheduledValues(t); b.gain.setValueAtTime(b.gain.value, t); b.gain.linearRampToValueAtTime(0.0001, t + 0.08);
+            setTimeout(() => { try { b.disconnect(); } catch (e) {} }, 400);
+          }
+          const master = ctx.createGain(); master.gain.value = 0.8; master.connect(ctx.destination);
+          // 銅鈸：高頻雜音長尾
+          const n = ctx.createBufferSource(); n.buffer = this._curtainNoise(ctx);
+          const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3200;
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.0001, t);
+          ng.gain.exponentialRampToValueAtTime(0.75, t + 0.01);
+          ng.gain.exponentialRampToValueAtTime(0.001, t + 2.2);
+          n.connect(hp); hp.connect(ng); ng.connect(master);
+          n.start(t, 0, 2.4);
+          // 低沉鑼聲
+          [[98, 0.55, 3.2], [148, 0.3, 2.4], [201, 0.2, 1.8], [272, 0.12, 1.2]].forEach(([f, a, d]) => {
+            const o = ctx.createOscillator(); const g = ctx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(f * 1.03, t);
+            o.frequency.exponentialRampToValueAtTime(f, t + 0.5);
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(a, t + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+            o.connect(g); g.connect(master);
+            o.start(t); o.stop(t + d + 0.05);
+          });
+        } catch (e) {}
       },
 
       startTenseDrums() {
@@ -4127,11 +4220,43 @@
           } catch (err) {}
         }
 
-        // 揭幕捲簾：約 2.5 秒後自動拉開；點畫面任何地方可立即拉開
+        // 揭幕捲簾 + 開場音效：
+        //  · 瀏覽器允許聲音 → 一打開就打鼓，約 2.6 秒後自動拉開（銅鈸＋鑼聲）
+        //  · 瀏覽器擋下聲音 → 捲簾等待，出現「點一下 拉開序幕」；點一下後打鼓約 1.8 秒再拉開
         const curtain = document.getElementById('diCurtain');
         if (curtain) {
-          curtain.addEventListener('pointerdown', () => this.openCurtain());
-          this._curtainTimer = setTimeout(() => this.openCurtain(), prefersReducedMotion ? 1200 : 2600);
+          const startRoll = (sec) => {
+            if (this._rolling || this.curtainOpen) return;
+            this._rolling = true;
+            const hint = document.getElementById('dcTapHint');
+            if (hint) hint.hidden = true;
+            curtain.classList.add('rolling');
+            Sound.playDrumRoll(sec);
+            clearTimeout(this._curtainTimer);
+            this._curtainTimer = setTimeout(() => this.openCurtain(), sec * 1000);
+          };
+          this._startRoll = startRoll;
+          curtain.addEventListener('pointerdown', () => {
+            try { Sound.unlock(); } catch (e) {}
+            // 在點擊當下先解鎖影片（iPhone 需要），捲簾拉開時才真正從頭播放
+            const vv = document.getElementById('diVideo');
+            if (vv) { const pr = vv.play(); if (pr && pr.catch) pr.catch(() => {}); }
+            startRoll(1.8);
+          });
+          if (isSoundMuted || prefersReducedMotion) {
+            this._curtainTimer = setTimeout(() => this.openCurtain(), prefersReducedMotion ? 1200 : 2600);
+          } else {
+            // 測試能否在沒有點擊的情況下發出聲音
+            let ok = false;
+            try { const ctx = Sound.getCtx(); ok = ctx.state === 'running'; } catch (e) {}
+            setTimeout(() => {
+              if (this._rolling || this.curtainOpen) return;
+              let running = ok;
+              try { running = running || (audioCtx && audioCtx.state === 'running'); } catch (e) {}
+              if (running) startRoll(2.4);
+              else { const hint = document.getElementById('dcTapHint'); if (hint) hint.hidden = false; }
+            }, 250);
+          }
         } else {
           this.openCurtain();
         }
@@ -4141,7 +4266,7 @@
         this._key = (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            if (!this.curtainOpen) this.openCurtain(); else enter();
+            if (!this.curtainOpen) { if (this._startRoll) { try { Sound.unlock(); } catch (err) {} this._startRoll(1.8); } else this.openCurtain(); } else enter();
           }
         };
         window.addEventListener('keydown', this._key);
@@ -4151,6 +4276,9 @@
         if (this.curtainOpen) return;
         this.curtainOpen = true;
         clearTimeout(this._curtainTimer);
+        if (this._rolling) Sound.playCurtainHit();
+        const cur = document.getElementById('diCurtain');
+        if (cur) cur.classList.remove('rolling');
         const curtain = document.getElementById('diCurtain');
         const content = document.querySelector('#danceIntro .di-content');
         if (content) content.classList.remove('dc-wait');
